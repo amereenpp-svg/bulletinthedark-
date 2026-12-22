@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Light Wars AR - نسخة محلية</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; color: #fff; }
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #flash { position: fixed; inset: 0; background: rgba(255, 190, 60, 0); pointer-events: none; transition: background 0.06s; }
+  #damage-vignette { position: fixed; inset: 0; box-shadow: inset 0 0 0 0 rgba(220, 0, 0, 0); pointer-events: none; transition: box-shadow 0.25s; }
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); pointer-events: none; }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255,255,255,0.85); }
+  #crosshair::before { left: 21px; top: 0; width: 2px; height: 44px; }
+  #crosshair::after { top: 21px; left: 0; height: 2px; width: 44px; }
+  #hud { position: fixed; top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; gap: 10px; z-index: 10; pointer-events: none; }
+  .box { background: rgba(0,0,0,0.65); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 8px 12px; min-width: 120px; }
+  .bar-bg { width: 140px; height: 10px; background: #333; border-radius: 6px; overflow: hidden; margin-top: 6px; }
+  #hp-fill { width: 100%; height: 100%; background: #22c55e; transition: width 0.2s, background 0.2s; }
+  #gun-wrap { position: fixed; bottom: -10px; left: 50%; transform: translateX(-50%) translateY(0) rotate(0deg); width: 230px; height: 170px; pointer-events: none; z-index: 5; transition: transform 0.08s ease-out; }
+  #gun-wrap.recoil { transform: translateX(-50%) translateY(22px) rotate(-5deg); }
+  #gun-wrap.reloading { transform: translateX(-50%) translateY(55px) rotate(22deg); transition: transform 0.35s ease; }
+  #muzzle { position: fixed; bottom: 145px; left: 50%; width: 70px; height: 70px; transform: translateX(-50%) scale(0); border-radius: 50%; background: radial-gradient(circle, #fff 0%, #ff9d00 45%, transparent 72%); pointer-events: none; z-index: 6; }
+  #muzzle.on { transform: translateX(-50%) scale(1.25); opacity: 1; }
+  #controls { position: fixed; bottom: 20px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-end; z-index: 20; }
+  button { border: none; border-radius: 14px; font-weight: 700; color: #fff; cursor: pointer; }
+  #btn-reload { background: #2563eb; padding: 14px 18px; font-size: 15px; }
+  #btn-hit { background: #dc2626; padding: 12px 14px; font-size: 13px; }
+  #btn-fire { background: #ea580c; width: 92px; height: 92px; border-radius: 50%; font-size: 18px; box-shadow: 0 0 24px rgba(234,88,12,0.55); }
+  #start-overlay { position: fixed; inset: 0; background: #09090b; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; z-index: 50; padding: 24px; text-align: center; }
+  #btn-start { background: #16a34a; padding: 16px 32px; font-size: 18px; }
+</style>
+</head>
+<body>
+
+<video id="cam" autoplay playsinline muted></video>
+<div id="flash"></div>
+<div id="damage-vignette"></div>
+<div id="crosshair"></div>
+
+<div id="hud">
+  <div class="box">
+    <div id="hp-text">الدم: 100</div>
+    <div class="bar-bg"><div id="hp-fill"></div></div>
+  </div>
+  <div class="box" style="text-align:left;">
+    <div id="ammo-text">الذخيرة: 30 / 30</div>
+    <div id="status-text" style="font-size:12px;color:#facc15;margin-top:4px;">جاهز</div>
+  </div>
+</div>
+
+<div id="muzzle"></div>
+<div id="gun-wrap">
+  <svg viewBox="0 0 260 180" width="100%" height="100%">
+    <rect x="75" y="42" width="135" height="32" rx="6" fill="#27272a" stroke="#52525b" stroke-width="3"/>
+    <rect x="195" y="49" width="52" height="14" rx="3" fill="#18181b"/>
+    <rect x="108" y="28" width="58" height="16" rx="4" fill="#3f3f46"/>
+    <rect x="122" y="72" width="28" height="46" rx="5" fill="#18181b"/>
+    <path d="M92 74 L132 74 L116 168 L74 162 Z" fill="#3f3f46"/>
+    <rect x="155" y="74" width="44" height="22" rx="5" fill="#52525b"/>
+  </svg>
+</div>
+
+<div id="controls">
+  <div style="display:flex;flex-direction:column;gap:8px;">
+    <button id="btn-reload">تعمير (R)</button>
+    <button id="btn-hit">تجربة إصابة</button>
+  </div>
+  <button id="btn-fire">رمي</button>
+</div>
+
+<div id="start-overlay">
+  <h2>Light Wars AR (محلي)</h2>
+  <p style="color:#a1a1aa;font-size:14px;">بدون سيرفر أو حفظ بيانات</p>
+  <button id="btn-start">تشغيل الكاميرا واللعب</button>
+</div>
+
+<script>
+const MAX_AMMO = 30;
+let hp = 100, ammo = MAX_AMMO, isReloading = false, firingTimer = null, audioCtx = null;
+
+const cam = document.getElementById("cam");
+const gunWrap = document.getElementById("gun-wrap");
+const muzzle = document.getElementById("muzzle");
+const flash = document.getElementById("flash");
+const vignette = document.getElementById("damage-vignette");
+const hpText = document.getElementById("hp-text");
+const hpFill = document.getElementById("hp-fill");
+const ammoText = document.getElementById("ammo-text");
+const statusText = document.getElementById("status-text");
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function playShotSound() {
+  ensureAudio();
+  const now = audioCtx.currentTime;
+  const len = Math.floor(audioCtx.sampleRate * 0.11);
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buf;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(2400, now);
+  filter.frequency.exponentialRampToValueAtTime(260, now + 0.11);
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.9, now);
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.11);
+  noise.connect(filter).connect(gain).connect(audioCtx.destination);
+  noise.start(now);
+}
+
+function playClick(freq, delay, dur) {
+  ensureAudio();
+  const t = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(freq * 0.45, t + dur);
+  gain.gain.setValueAtTime(0.35, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t);
+  osc.stop(t + dur);
+}
+
+function playReloadSound() {
+  playClick(520, 0.05, 0.08);
+  playClick(980, 1.05, 0.07);
+  playClick(1320, 1.18, 0.08);
+}
+
+function updateHUD() {
+  hpText.textContent = `الدم: ${hp}`;
+  hpFill.style.width = `${hp}%`;
+  hpFill.style.background = hp > 50 ? "#22c55e" : hp > 25 ? "#eab308" : "#ef4444";
+  ammoText.textContent = `الذخيرة: ${ammo} / ${MAX_AMMO}`;
+  statusText.textContent = isReloading ? "جاري التعمير..." : (ammo === 0 ? "فارغ - عمّر" : "جاهز");
+}
+
+function shoot() {
+  if (isReloading || ammo <= 0 || hp <= 0) return;
+  ammo--;
+  playShotSound();
+  gunWrap.classList.add("recoil");
+  muzzle.classList.add("on");
+  flash.style.background = "rgba(255, 195, 70, 0.22)";
+  setTimeout(() => {
+    gunWrap.classList.remove("recoil");
+    muzzle.classList.remove("on");
+    flash.style.background = "rgba(255, 195, 70, 0)";
+  }, 75);
+  updateHUD();
+}
+
+function reload() {
+  if (isReloading || ammo === MAX_AMMO || hp <= 0) return;
+  stopAutoFire();
+  isReloading = true;
+  gunWrap.classList.add("reloading");
+  playReloadSound();
+  updateHUD();
+  setTimeout(() => {
+    ammo = MAX_AMMO;
+    isReloading = false;
+    gunWrap.classList.remove("reloading");
+    updateHUD();
+  }, 1450);
+}
+
+function takeDamage(dmg = 15) {
+  if (hp <= 0) return;
+  hp = Math.max(0, hp - dmg);
+  vignette.style.boxShadow = "inset 0 0 90px 28px rgba(220, 0, 0, 0.78)";
+  setTimeout(() => { vignette.style.boxShadow = "inset 0 0 0 0 rgba(220, 0, 0, 0)"; }, 240);
+  updateHUD();
+  if (hp === 0) {
+    stopAutoFire();
+    statusText.textContent = "انتهى دمك";
+    setTimeout(() => { hp = 100; ammo = MAX_AMMO; isReloading = false; updateHUD(); }, 1800);
+  }
+}
+
+function startAutoFire() {
+  shoot();
+  clearInterval(firingTimer);
+  firingTimer = setInterval(shoot, 125);
+}
+function stopAutoFire() { clearInterval(firingTimer); firingTimer = null; }
+
+const btnFire = document.getElementById("btn-fire");
+btnFire.addEventListener("pointerdown", e => { e.preventDefault(); startAutoFire(); });
+["pointerup", "pointerleave", "pointercancel"].forEach(ev => btnFire.addEventListener(ev, stopAutoFire));
+document.getElementById("btn-reload").addEventListener("click", reload);
+document.getElementById("btn-hit").addEventListener("click", () => takeDamage(20));
+
+window.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); startAutoFire(); }
+  if (e.key.toLowerCase() === "r") reload();
+});
+window.addEventListener("keyup", e => { if (e.code === "Space") stopAutoFire(); });
+
+document.getElementById("btn-start").addEventListener("click", async () => {
+  ensureAudio();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    cam.srcObject = stream;
+  } catch (e) {}
+  document.getElementById("start-overlay").style.display = "none";
+  updateHUD();
+});
+
+updateHUD();
+</script>
+</body>
+</html>
